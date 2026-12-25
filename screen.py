@@ -16,6 +16,7 @@ import winreg
 import pystray
 from PIL import Image, ImageDraw
 import requests
+import subprocess
 import ssl
 import urllib3
 import zipfile
