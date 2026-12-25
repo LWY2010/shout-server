@@ -1,11 +1,9 @@
 {
   "name": "shout-server",
+  "version": "1.0.0",
   "private": true,
-  "scripts": {
-    "deploy": "wrangler deploy",
-    "dev": "wrangler dev"
-  },
-  "devDependencies": {
-    "wrangler": "^4"
+  "dependencies": {
+    "goeasy-sdk": "^1.0.0",
+    "ws": "^8.18.0"
   }
 }
