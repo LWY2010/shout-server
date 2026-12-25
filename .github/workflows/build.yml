@@ -16,7 +16,12 @@ jobs:
         with:
           python-version: '3.10'
 
-      - name: Install dependencies
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Python dependencies
         run: |
           pip install pyinstaller websockets requests pystray pillow pygame-ce edge-tts
 
@@ -26,17 +31,26 @@ jobs:
       - name: Build screen.exe
         run: pyinstaller -F -w --collect-all edge_tts --collect-all pygame --collect-all pystray screen.py
 
-      - name: Copy bridge files to dist
+      - name: Prepare release folder
         run: |
-          copy goeasy_bridge.js dist\
-          copy package.json dist\
+          mkdir dist_package
+          copy dist\teacher.exe dist_package\
+          copy dist\screen.exe dist_package\
+          copy goeasy_bridge.js dist_package\
+          copy package.json dist_package\
+          cd dist_package
+          npm install --omit=dev
 
-      - name: Upload EXE files
+      - name: Download portable Node
+        run: |
+          cd dist_package
+          curl -L -o node.zip https://npmmirror.com/mirrors/node/v20.18.0/node-v20.18.0-win-x64.zip
+          mkdir node
+          tar -xf node.zip -C node --strip-components=1
+          del node.zip
+
+      - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: shout-exe
-          path: |
-            dist/teacher.exe
-            dist/screen.exe
-            dist/goeasy_bridge.js
-            dist/package.json
+          name: ClassroomShout-Release
+          path: dist_package/
