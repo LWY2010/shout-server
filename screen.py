@@ -25,18 +25,35 @@ import zipfile
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
+# ================= 隐藏命令行窗口补丁 =================
+_CREATE_NO_WINDOW = 0x08000000
+_original_popen = subprocess.Popen
+
+def _patched_popen(*args, **kwargs):
+    if sys.platform == "win32":
+        kwargs["creationflags"] = kwargs.get("creationflags", 0) | _CREATE_NO_WINDOW
+    return _original_popen(*args, **kwargs)
+
+subprocess.Popen = _patched_popen
+# ======================================================
+
 # ================= 配置区 =================
-BRIDGE_PORT = 19000
-BRIDGE_WS_URL = f"ws://127.0.0.1:{BRIDGE_PORT}"
-NODE_PORTABLE_DIR = os.path.join(r"C:\ClassroomShout", "node")
+BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+
+# 本机配置目录（班级、密码，不跟压缩包走）
+DATA_DIR = r"C:\ClassroomShout"
+
+# Node 运行时和桥接放在程序目录下，随压缩包一起分发
+NODE_PORTABLE_DIR = os.path.join(BASE_DIR, "node")
 NODE_EXE = os.path.join(NODE_PORTABLE_DIR, "node.exe")
 NODE_VERSION = "v20.18.0"
 NODE_ZIP_URL = f"https://npmmirror.com/mirrors/node/{NODE_VERSION}/node-{NODE_VERSION}-win-x64.zip"
 
-# 桥接脚本位置：优先与 exe 同目录，打包后和 goeasy_bridge.js 一起分发
-BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 BRIDGE_JS = os.path.join(BASE_DIR, "goeasy_bridge.js")
 BRIDGE_JS_URL = "https://raw.githubusercontent.com/LWY2010/shout-server/main/goeasy_bridge.js"
+
+BRIDGE_PORT = 19000
+BRIDGE_WS_URL = f"ws://127.0.0.1:{BRIDGE_PORT}"
 
 GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "1.0.0"
@@ -54,7 +71,6 @@ APP_NAME = "ClassroomScreen"
 MIN_DISPLAY_SECONDS = 20
 STARTUP_WINDOW_SECONDS = 5
 SINGLE_INSTANCE_PORT = 18888
-DATA_DIR = r"C:\ClassroomShout"
 
 
 def encode_room(room_id):
@@ -356,8 +372,7 @@ def ensure_bridge(channel):
             [NODE_EXE, BRIDGE_JS, channel],
             cwd=os.path.dirname(BRIDGE_JS),
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+            stderr=subprocess.DEVNULL
         )
         time.sleep(2)
         return True
