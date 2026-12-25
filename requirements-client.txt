@@ -3,5 +3,5 @@ apinator-server
 requests
 openpyxl
 pystray
-pygame
+pygame-ce
 edge-tts
