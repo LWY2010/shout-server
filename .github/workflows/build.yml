@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 env:
-  APP_VERSION: 3.0.0
+  APP_VERSION: 2.0.0
 
 jobs:
   build:
@@ -67,13 +67,3 @@ jobs:
         with:
           name: ClassroomShout-Release
           path: ClassroomShout-Release.zip
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.APP_VERSION }}
-          name: v${{ env.APP_VERSION }} 信息大屏正式版
-          body_path: release_notes.md
-          files: ClassroomShout-Release.zip
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
