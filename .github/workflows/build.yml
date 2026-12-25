@@ -38,32 +38,36 @@ jobs:
         run: pyinstaller -F -w --collect-all edge_tts --collect-all pygame --collect-all pystray screen.py
 
       - name: Prepare release folder
-        shell: cmd
+        shell: powershell
         run: |
-          mkdir dist_package
-          copy dist\teacher.exe dist_package\
-          copy dist\screen.exe dist_package\
-          copy goeasy_bridge.js dist_package\
-          copy package.json dist_package\
-          cd dist_package
+          New-Item -ItemType Directory -Force -Path dist_package | Out-Null
+          Copy-Item dist\teacher.exe dist_package\
+          Copy-Item dist\screen.exe dist_package\
+          Copy-Item goeasy_bridge.js dist_package\
+          Copy-Item package.json dist_package\
+          Set-Location dist_package
           npm install --omit=dev
 
       - name: Download portable Node
-        shell: cmd
+        shell: powershell
         run: |
-          cd dist_package
-          curl -L -o node.zip https://npmmirror.com/mirrors/node/v20.18.0/node-v20.18.0-win-x64.zip
-          mkdir node
-          tar -xf node.zip -C node --strip-components=1
-          del node.zip
+          Set-Location dist_package
+          Invoke-WebRequest -Uri "https://npmmirror.com/mirrors/node/v20.18.0/node-v20.18.0-win-x64.zip" -OutFile node.zip
+          New-Item -ItemType Directory -Force -Path node | Out-Null
+          Expand-Archive -Path node.zip -DestinationPath node -Force
+          $inner = Get-ChildItem node | Select-Object -First 1
+          if ($inner -and $inner.PSIsContainer) {
+            Move-Item "$($inner.FullName)\*" node -Force
+            Remove-Item $inner.FullName -Recurse -Force
+          }
+          Remove-Item node.zip -Force
 
-      - name: Zip release
+      - name: List dist_package
         shell: cmd
-        run: |
-          tar -a -c -f ClassroomShout-Release.zip -C dist_package .
+        run: dir dist_package
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ClassroomShout-Release
-          path: ClassroomShout-Release.zip
+          path: dist_package/
