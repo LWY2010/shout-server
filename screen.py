@@ -491,4 +491,242 @@ class ScreenApp:
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
-        self.root.focus_
+        self.root.focus_force()
+        self.root.after(1000, lambda: self.root.attributes("-topmost", False))
+
+        tk.Label(self.root, text="✅ 教室大屏已启动", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=(15, 4))
+        tk.Label(self.root, text=f"班级：{self.room_id}", font=("微软雅黑", 13, "bold"), fg="#FFD700", bg="black").pack(pady=4)
+
+        self.state_label = tk.Label(self.root, text="正在连接云端...", font=("微软雅黑", 11), fg="orange", bg="black")
+        self.state_label.pack(pady=8)
+
+        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
+        tk.Checkbutton(self.root, text="开机自动启动", variable=self.autostart_var, font=("微软雅黑", 11), fg="white", bg="black", selectcolor="#333", activebackground="black", activeforeground="white").pack(pady=6)
+
+        btn_row = tk.Frame(self.root, bg="black")
+        btn_row.pack(pady=6)
+        tk.Button(btn_row, text="关闭提示，进入后台", font=("微软雅黑", 11), bg="#4CAF50", fg="white", command=self.close_startup).pack(side="left", padx=5)
+        tk.Button(btn_row, text="重新选择班级", font=("微软雅黑", 11), bg="#FF9800", fg="white", command=self.reset_room).pack(side="left", padx=5)
+
+        self.startup_done = False
+        self.root.after(STARTUP_WINDOW_SECONDS * 1000, self._auto_close_startup)
+
+    def _auto_close_startup(self):
+        if not self.startup_done:
+            self.close_startup()
+
+    def close_startup(self):
+        self.startup_done = True
+        try:
+            set_autostart(self.autostart_var.get())
+        except Exception:
+            pass
+        for w in self.root.winfo_children():
+            w.destroy()
+
+        self.sender_label = tk.Label(self.root, text="", font=("微软雅黑", 28, "bold"), fg="#90EE90", bg="black")
+        self.sender_label.pack(side="top", pady=(40, 0))
+
+        self.label = tk.Label(self.root, text="", font=("微软雅黑", 72, "bold"), fg="yellow", bg="black", wraplength=1700, justify="center")
+        self.label.pack(expand=True)
+        self.root.withdraw()
+
+    def reset_room(self):
+        pwd = simpledialog.askstring("请输入管理密码", "清除配置需要密码，请联系管理员：", show="*", parent=self.root)
+        if pwd is None:
+            return
+        if pwd != load_password():
+            messagebox.showerror("错误", "密码错误")
+            return
+        if not messagebox.askyesno("确认", "确定要清除当前班级配置，重新选择吗？"):
+            return
+        clear_room()
+        self.room_id = None
+        self.show_select_window()
+
+    def set_state_online(self):
+        if self.state_label and self.state_label.winfo_exists():
+            self.state_label.config(text="✅ 已连接云端", fg="green")
+
+    def connect(self):
+        self.loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_until_complete(self._listen())
+
+    async def _listen(self):
+        while True:
+            try:
+                if not self.room_id:
+                    await asyncio.sleep(1)
+                    continue
+
+                channel = encode_room(self.room_id)
+                ensure_bridge(channel)
+
+                async with websockets.connect(BRIDGE_WS_URL) as ws:
+                    self.ws = ws
+                    self.root.after(0, self.set_state_online)
+
+                    async for raw in ws:
+                        try:
+                            payload = json.loads(raw)
+                        except Exception:
+                            continue
+                        text = payload.get("text", "")
+                        sender = payload.get("sender", "")
+                        if text:
+                            self.root.after(0, lambda t=text, s=sender: self.show(t, s))
+            except Exception:
+                if self.state_label and self.state_label.winfo_exists():
+                    self.root.after(0, lambda: self.state_label.config(text="连接断开，重试中...", fg="red"))
+                await asyncio.sleep(3)
+
+    def calc_font_and_wrap(self, text):
+        n = len(text)
+        if n <= 3:
+            size = 160
+        elif n <= 6:
+            size = 130
+        elif n <= 10:
+            size = 110
+        elif n <= 20:
+            size = 85
+        elif n <= 35:
+            size = 65
+        elif n <= 60:
+            size = 50
+        elif n <= 100:
+            size = 38
+        else:
+            size = 30
+        return size, self.root.winfo_screenwidth() - 200
+
+    def show(self, text, sender=""):
+        if not self.label:
+            return
+        size, wrap = self.calc_font_and_wrap(text)
+
+        if self.sender_label and self.sender_label.winfo_exists():
+            self.sender_label.config(text=f"来自 {sender}" if sender else "")
+
+        self.label.config(text=text, font=("微软雅黑", size, "bold"), wraplength=wrap, justify="center")
+        self.root.deiconify()
+        self.root.attributes("-fullscreen", True)
+        self.root.lift()
+        self.root.focus_force()
+
+        if self.ack_btn:
+            try:
+                self.ack_btn.destroy()
+            except Exception:
+                pass
+            self.ack_btn = None
+
+        self.ack_btn = tk.Button(self.root, text="我知道了 ✓", font=("微软雅黑", 18, "bold"), bg="#4CAF50", fg="white", activebackground="#45a049", activeforeground="white", padx=30, pady=15, command=self.acknowledge)
+        self.ack_btn.place(relx=0.97, rely=0.95, anchor="se")
+        self.ack_btn.lift()
+
+        threading.Thread(target=self.play_and_wait, args=(text,), daemon=True).start()
+
+    def acknowledge(self):
+        global current_play_id
+        with play_id_lock:
+            current_play_id += 1
+        try:
+            pygame.mixer.music.stop()
+        except Exception:
+            pass
+        self.root.after(0, self.hide)
+
+    def play_and_wait(self, text):
+        global current_play_id
+        with play_id_lock:
+            current_play_id += 1
+            my_id = current_play_id
+
+        start_time = time.time()
+        try:
+            pygame.mixer.music.stop()
+        except Exception:
+            pass
+
+        tmp = None
+        try:
+            tmp = os.path.join(tempfile.gettempdir(), f"shout_{uuid.uuid4().hex}.mp3")
+            async def _tts():
+                communicate = edge_tts.Communicate(text, VOICE)
+                await communicate.save(tmp)
+            asyncio.run(_tts())
+
+            with play_id_lock:
+                if my_id != current_play_id:
+                    if tmp and os.path.exists(tmp):
+                        try:
+                            os.remove(tmp)
+                        except Exception:
+                            pass
+                    return
+
+            try:
+                pygame.mixer.music.stop()
+            except Exception:
+                pass
+
+            pygame.mixer.music.load(tmp)
+            pygame.mixer.music.play()
+            while pygame.mixer.music.get_busy():
+                with play_id_lock:
+                    if my_id != current_play_id:
+                        pygame.mixer.music.stop()
+                        break
+                pygame.time.Clock().tick(10)
+
+            with play_id_lock:
+                if my_id != current_play_id:
+                    return
+
+            elapsed = time.time() - start_time
+            remain = MIN_DISPLAY_SECONDS - elapsed
+            while remain > 0:
+                time.sleep(0.2)
+                remain -= 0.2
+                with play_id_lock:
+                    if my_id != current_play_id:
+                        return
+
+            with play_id_lock:
+                if my_id == current_play_id:
+                    self.root.after(0, self.hide)
+
+        except Exception:
+            elapsed = time.time() - start_time
+            remain = MIN_DISPLAY_SECONDS - elapsed
+            while remain > 0:
+                time.sleep(0.2)
+                remain -= 0.2
+                with play_id_lock:
+                    if my_id != current_play_id:
+                        return
+            with play_id_lock:
+                if my_id == current_play_id:
+                    self.root.after(0, self.hide)
+        finally:
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except Exception:
+                    pass
+
+    def hide(self):
+        if self.ack_btn:
+            try:
+                self.ack_btn.destroy()
+            except Exception:
+                pass
+            self.ack_btn = None
+        self.root.attributes("-fullscreen", False)
+        self.root.withdraw()
+
+
+if __name__ == "__main__":
+    ScreenApp()
