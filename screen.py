@@ -20,15 +20,26 @@ import urllib.request
 import subprocess
 import ssl
 import urllib3
+import zipfile
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
 # ================= 配置区 =================
-SERVER = "wss://shout-server.mzjllwy2010.workers.dev/ws"
+BRIDGE_PORT = 19000
+BRIDGE_WS_URL = f"ws://127.0.0.1:{BRIDGE_PORT}"
+NODE_PORTABLE_DIR = os.path.join(r"C:\ClassroomShout", "node")
+NODE_EXE = os.path.join(NODE_PORTABLE_DIR, "node.exe")
+NODE_VERSION = "v20.18.0"
+NODE_ZIP_URL = f"https://npmmirror.com/mirrors/node/{NODE_VERSION}/node-{NODE_VERSION}-win-x64.zip"
+
+# 桥接脚本位置：优先与 exe 同目录，打包后和 goeasy_bridge.js 一起分发
+BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+BRIDGE_JS = os.path.join(BASE_DIR, "goeasy_bridge.js")
+BRIDGE_JS_URL = "https://raw.githubusercontent.com/LWY2010/shout-server/main/goeasy_bridge.js"
 
 GITHUB_REPO = "LWY2010/shout-server"
-CURRENT_VERSION = "1.0.0" 
+CURRENT_VERSION = "1.0.0"
 # =========================================
 
 VOICE = "zh-CN-XiaoxiaoNeural"
@@ -41,13 +52,23 @@ play_id_lock = threading.Lock()
 
 APP_NAME = "ClassroomScreen"
 MIN_DISPLAY_SECONDS = 20
-STARTUP_WINDOW_SECONDS = 5     
+STARTUP_WINDOW_SECONDS = 5
 SINGLE_INSTANCE_PORT = 18888
 DATA_DIR = r"C:\ClassroomShout"
 
+
+def encode_room(room_id):
+    mapping = {"高一": "g1", "高二": "g2", "高三": "g3"}
+    for prefix, code in mapping.items():
+        if room_id.startswith(prefix):
+            num = room_id[len(prefix):].replace("班", "")
+            return f"{code}_{num}"
+    return room_id
+
+
 def check_update(exe_name="screen.exe"):
     log_path = os.path.join(DATA_DIR, "update_log.txt")
-    
+
     def write_log(msg):
         try:
             os.makedirs(DATA_DIR, exist_ok=True)
@@ -58,45 +79,33 @@ def check_update(exe_name="screen.exe"):
 
     try:
         time.sleep(5)
-        
         api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
         resp = requests.get(api_url, timeout=10, verify=False)
-        
         if resp.status_code != 200:
             return
-
         data = resp.json()
         latest_version = data.get("tag_name", "").lstrip("v")
-        
         if not latest_version or latest_version == CURRENT_VERSION:
             return
-
         download_url = None
         for asset in data.get("assets", []):
             if asset["name"] == exe_name:
                 download_url = asset["browser_download_url"]
                 break
-        
         if not download_url:
             return
-
         ans = messagebox.askyesno("发现新版本", f"检测到新版本 {latest_version}，是否立即下载更新？\n（下载期间不影响教室喊话）")
         if not ans:
             return
-
         fast_url = download_url.replace("github.com", "ghfast.top/https://github.com")
-        
         temp_exe = os.path.join(tempfile.gettempdir(), f"new_{exe_name}")
         urllib.request.urlretrieve(fast_url, temp_exe)
         write_log("下载完成，准备替换文件")
-
         ans2 = messagebox.askyesno("下载完成", "新版本已下载完毕。\n点击“是”将立即重启并应用更新。")
         if not ans2:
             return
-
         current_exe_path = sys.executable
         bat_path = os.path.join(tempfile.gettempdir(), "update_screen.bat")
-        
         bat_content = f"""
 @echo off
 ping 127.0.0.1 -n 3 > nul
@@ -110,12 +119,11 @@ del "%~f0"
 """
         with open(bat_path, "w", encoding="gbk") as f:
             f.write(bat_content)
-
         subprocess.Popen(bat_path, shell=True)
         os._exit(0)
-
-    except Exception as e:
+    except Exception:
         pass
+
 
 def try_acquire_single_instance():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -124,9 +132,12 @@ def try_acquire_single_instance():
         s.listen(1)
         return s, True
     except OSError:
-        try: s.close()
-        except Exception: pass
+        try:
+            s.close()
+        except Exception:
+            pass
         return None, False
+
 
 def notify_existing_instance():
     try:
@@ -135,19 +146,26 @@ def notify_existing_instance():
         c.connect(("127.0.0.1", SINGLE_INSTANCE_PORT))
         c.send(b"SHOW")
         c.close()
-    except Exception: pass
+    except Exception:
+        pass
+
 
 def ensure_data_dir():
-    try: os.makedirs(DATA_DIR, exist_ok=True)
-    except Exception: pass
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+    except Exception:
+        pass
+
 
 def get_config_path():
     ensure_data_dir()
     return os.path.join(DATA_DIR, "room.json")
 
+
 def get_auth_path():
     ensure_data_dir()
     return os.path.join(DATA_DIR, "auth.dat")
+
 
 def load_password():
     path = get_auth_path()
@@ -155,9 +173,12 @@ def load_password():
         try:
             with open(path, "r", encoding="utf-8") as f:
                 pwd = f.read().strip()
-                if pwd: return pwd
-        except Exception: pass
+                if pwd:
+                    return pwd
+        except Exception:
+            pass
     return "01180204"
+
 
 def load_room():
     path = get_config_path()
@@ -166,21 +187,29 @@ def load_room():
             with open(path, "r", encoding="utf-8") as f:
                 d = json.load(f)
                 rid = d.get("room_id")
-                if rid: return rid
-        except Exception: pass
+                if rid:
+                    return rid
+        except Exception:
+            pass
     return None
+
 
 def save_room(room_id):
     try:
         with open(get_config_path(), "w", encoding="utf-8") as f:
             json.dump({"room_id": room_id}, f, ensure_ascii=False)
-    except Exception: pass
+    except Exception:
+        pass
+
 
 def clear_room():
     try:
         path = get_config_path()
-        if os.path.exists(path): os.remove(path)
-    except Exception: pass
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
 
 def is_autostart_enabled():
     try:
@@ -192,7 +221,9 @@ def is_autostart_enabled():
         except FileNotFoundError:
             winreg.CloseKey(key)
             return False
-    except Exception: return False
+    except Exception:
+        return False
+
 
 def set_autostart(enable=True):
     try:
@@ -204,10 +235,14 @@ def set_autostart(enable=True):
                 exe_path = f'"{sys.executable}" "{os.path.abspath(__file__)}"'
             winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, exe_path)
         else:
-            try: winreg.DeleteValue(key, APP_NAME)
-            except FileNotFoundError: pass
+            try:
+                winreg.DeleteValue(key, APP_NAME)
+            except FileNotFoundError:
+                pass
         winreg.CloseKey(key)
-    except Exception: pass
+    except Exception:
+        pass
+
 
 def make_tray_image():
     img = Image.new("RGB", (64, 64), color="black")
@@ -216,18 +251,121 @@ def make_tray_image():
     d.rectangle([20, 20, 44, 44], fill="black")
     return img
 
+
 def run_tray(app):
     def on_quit(icon, item):
-        try: icon.stop()
-        except Exception: pass
+        try:
+            icon.stop()
+        except Exception:
+            pass
         try:
             app.root.quit()
             app.root.destroy()
-        except Exception: pass
+        except Exception:
+            pass
     menu = pystray.Menu(pystray.MenuItem("退出程序", on_quit))
     icon = pystray.Icon("ClassroomScreen", make_tray_image(), "教室大屏", menu)
     app.tray_icon = icon
     icon.run()
+
+
+# ================= 桥接相关 =================
+
+def _node_available():
+    return os.path.exists(NODE_EXE)
+
+
+def ensure_node_portable():
+    if _node_available():
+        return True
+    try:
+        os.makedirs(NODE_PORTABLE_DIR, exist_ok=True)
+        zip_path = os.path.join(tempfile.gettempdir(), "node_portable.zip")
+        urllib.request.urlretrieve(NODE_ZIP_URL, zip_path)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(NODE_PORTABLE_DIR)
+        extracted = os.path.join(NODE_PORTABLE_DIR, f"node-{NODE_VERSION}-win-x64")
+        if os.path.isdir(extracted):
+            import shutil
+            for item in os.listdir(extracted):
+                src = os.path.join(extracted, item)
+                dst = os.path.join(NODE_PORTABLE_DIR, item)
+                if os.path.exists(dst):
+                    if os.path.isdir(dst):
+                        shutil.rmtree(dst)
+                    else:
+                        os.remove(dst)
+                os.rename(src, dst)
+            os.rmdir(extracted)
+        try:
+            os.remove(zip_path)
+        except Exception:
+            pass
+        return _node_available()
+    except Exception:
+        return False
+
+
+def ensure_bridge_js():
+    if os.path.exists(BRIDGE_JS):
+        return True
+    try:
+        os.makedirs(os.path.dirname(BRIDGE_JS), exist_ok=True)
+        urllib.request.urlretrieve(BRIDGE_JS_URL, BRIDGE_JS)
+        return True
+    except Exception:
+        return False
+
+
+def ensure_bridge_deps():
+    npm_cmd = os.path.join(NODE_PORTABLE_DIR, "npm.cmd")
+    if not os.path.exists(npm_cmd):
+        return False
+    try:
+        subprocess.run(
+            [npm_cmd, "install", "--no-audit", "--no-fund"],
+            cwd=os.path.dirname(BRIDGE_JS),
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=120
+        )
+        return True
+    except Exception:
+        return False
+
+
+def ensure_bridge(channel):
+    try:
+        s = socket.socket()
+        s.settimeout(1)
+        s.connect(("127.0.0.1", BRIDGE_PORT))
+        s.close()
+        return True
+    except Exception:
+        pass
+
+    if not ensure_node_portable():
+        return False
+    if not ensure_bridge_js():
+        return False
+    ensure_bridge_deps()
+
+    try:
+        subprocess.Popen(
+            [NODE_EXE, BRIDGE_JS, channel],
+            cwd=os.path.dirname(BRIDGE_JS),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+        )
+        time.sleep(2)
+        return True
+    except Exception:
+        return False
+
+
+# ================= 主程序 =================
 
 class ScreenApp:
     def __init__(self):
@@ -235,7 +373,7 @@ class ScreenApp:
         if not is_first:
             notify_existing_instance()
             sys.exit(0)
-            
+
         threading.Thread(target=check_update, args=("screen.exe",), daemon=True).start()
 
         self.root = tk.Tk()
@@ -267,19 +405,27 @@ class ScreenApp:
         threading.Thread(target=self.connect, daemon=True).start()
         threading.Thread(target=self.listen_single_signal, daemon=True).start()
 
+        if self.room_id:
+            threading.Thread(target=ensure_bridge, args=(encode_room(self.room_id),), daemon=True).start()
+
         self.root.mainloop()
 
     def listen_single_signal(self):
         while True:
             try:
                 conn, _ = self.single_sock.accept()
-                try: data = conn.recv(16)
-                except Exception: data = b""
-                try: conn.close()
-                except Exception: pass
+                try:
+                    data = conn.recv(16)
+                except Exception:
+                    data = b""
+                try:
+                    conn.close()
+                except Exception:
+                    pass
                 if data == b"SHOW":
                     self.root.after(0, self.bring_to_front)
-            except Exception: break
+            except Exception:
+                break
 
     def bring_to_front(self):
         try:
@@ -288,14 +434,18 @@ class ScreenApp:
             self.root.attributes("-topmost", True)
             self.root.after(800, lambda: self.root.attributes("-topmost", False))
             self.root.focus_force()
-        except Exception: pass
+        except Exception:
+            pass
 
     def on_close_attempt(self):
-        if not self.startup_done: self.close_startup()
-        else: self.hide()
+        if not self.startup_done:
+            self.close_startup()
+        else:
+            self.hide()
 
     def show_select_window(self):
-        for w in self.root.winfo_children(): w.destroy()
+        for w in self.root.winfo_children():
+            w.destroy()
         self.root.geometry("480x320")
         self.root.resizable(False, False)
         self.root.update_idletasks()
@@ -324,11 +474,14 @@ class ScreenApp:
         rid = f"{self.grade_var.get()}{self.num_var.get()}"
         save_room(rid)
         self.room_id = rid
-        for w in self.root.winfo_children(): w.destroy()
+        for w in self.root.winfo_children():
+            w.destroy()
         self.show_startup_window()
+        threading.Thread(target=ensure_bridge, args=(encode_room(rid),), daemon=True).start()
 
     def show_startup_window(self):
-        for w in self.root.winfo_children(): w.destroy()
+        for w in self.root.winfo_children():
+            w.destroy()
         self.root.geometry("480x360")
         self.root.resizable(False, False)
         self.root.update_idletasks()
@@ -338,202 +491,4 @@ class ScreenApp:
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
-        self.root.focus_force()
-        self.root.after(1000, lambda: self.root.attributes("-topmost", False))
-
-        tk.Label(self.root, text="✅ 教室大屏已启动", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=(15, 4))
-        tk.Label(self.root, text=f"班级：{self.room_id}", font=("微软雅黑", 13, "bold"), fg="#FFD700", bg="black").pack(pady=4)
-
-        self.state_label = tk.Label(self.root, text="正在连接云端...", font=("微软雅黑", 11), fg="orange", bg="black")
-        self.state_label.pack(pady=8)
-
-        self.autostart_var = tk.BooleanVar(value=is_autostart_enabled())
-        tk.Checkbutton(self.root, text="开机自动启动", variable=self.autostart_var, font=("微软雅黑", 11), fg="white", bg="black", selectcolor="#333", activebackground="black", activeforeground="white").pack(pady=6)
-
-        btn_row = tk.Frame(self.root, bg="black")
-        btn_row.pack(pady=6)
-        tk.Button(btn_row, text="关闭提示，进入后台", font=("微软雅黑", 11), bg="#4CAF50", fg="white", command=self.close_startup).pack(side="left", padx=5)
-        tk.Button(btn_row, text="重新选择班级", font=("微软雅黑", 11), bg="#FF9800", fg="white", command=self.reset_room).pack(side="left", padx=5)
-
-        self.startup_done = False
-        self.root.after(STARTUP_WINDOW_SECONDS * 1000, self._auto_close_startup)
-
-    def _auto_close_startup(self):
-        if not self.startup_done: self.close_startup()
-
-    def close_startup(self):
-        self.startup_done = True
-        try: set_autostart(self.autostart_var.get())
-        except Exception: pass
-        for w in self.root.winfo_children(): w.destroy()
-
-        self.sender_label = tk.Label(self.root, text="", font=("微软雅黑", 28, "bold"), fg="#90EE90", bg="black")
-        self.sender_label.pack(side="top", pady=(40, 0))
-
-        self.label = tk.Label(self.root, text="", font=("微软雅黑", 72, "bold"), fg="yellow", bg="black", wraplength=1700, justify="center")
-        self.label.pack(expand=True)
-        self.root.withdraw()
-
-    def reset_room(self):
-        pwd = simpledialog.askstring("请输入管理密码", "清除配置需要密码，请联系管理员：", show="*", parent=self.root)
-        if pwd is None: return
-        if pwd != load_password():
-            messagebox.showerror("错误", "密码错误")
-            return
-        if not messagebox.askyesno("确认", "确定要清除当前班级配置，重新选择吗？"): return
-        clear_room()
-        self.room_id = None
-        self.show_select_window()
-
-    def set_state_online(self):
-        if self.state_label and self.state_label.winfo_exists():
-            self.state_label.config(text="✅ 已连接云端", fg="green")
-
-    def connect(self):
-        self.loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self.loop)
-        self.loop.run_until_complete(self._listen())
-
-    async def _listen(self):
-        while True:
-            try:
-                if not self.room_id:
-                    await asyncio.sleep(1)
-                    continue
-                
-                async with websockets.connect(SERVER) as ws:
-                    self.ws = ws
-                    await ws.send(json.dumps({"action": "room_hello", "room_id": self.room_id}, ensure_ascii=False))
-
-                    async for raw in ws:
-                        msg = json.loads(raw)
-                        if msg.get("type") == "room_ok":
-                            self.root.after(0, self.set_state_online)
-                        elif msg.get("type") == "shout":
-                            text = msg.get("text", "")
-                            sender = msg.get("sender", "")
-                            self.root.after(0, lambda t=text, s=sender: self.show(t, s))
-            except Exception:
-                if self.state_label and self.state_label.winfo_exists():
-                    self.root.after(0, lambda: self.state_label.config(text="连接断开，重试中...", fg="red"))
-                await asyncio.sleep(3)
-
-    def calc_font_and_wrap(self, text):
-        n = len(text)
-        if n <= 3: size = 160
-        elif n <= 6: size = 130
-        elif n <= 10: size = 110
-        elif n <= 20: size = 85
-        elif n <= 35: size = 65
-        elif n <= 60: size = 50
-        elif n <= 100: size = 38
-        else: size = 30
-        return size, self.root.winfo_screenwidth() - 200
-
-    def show(self, text, sender=""):
-        if not self.label: return
-        size, wrap = self.calc_font_and_wrap(text)
-
-        if self.sender_label and self.sender_label.winfo_exists():
-            self.sender_label.config(text=f"来自 {sender}" if sender else "")
-
-        self.label.config(text=text, font=("微软雅黑", size, "bold"), wraplength=wrap, justify="center")
-        self.root.deiconify()
-        self.root.attributes("-fullscreen", True)
-        self.root.lift()
-        self.root.focus_force()
-
-        if self.ack_btn:
-            try: self.ack_btn.destroy()
-            except Exception: pass
-            self.ack_btn = None
-
-        self.ack_btn = tk.Button(self.root, text="我知道了 ✓", font=("微软雅黑", 18, "bold"), bg="#4CAF50", fg="white", activebackground="#45a049", activeforeground="white", padx=30, pady=15, command=self.acknowledge)
-        self.ack_btn.place(relx=0.97, rely=0.95, anchor="se")
-        self.ack_btn.lift()
-
-        threading.Thread(target=self.play_and_wait, args=(text,), daemon=True).start()
-
-    def acknowledge(self):
-        global current_play_id
-        with play_id_lock: current_play_id += 1
-        try: pygame.mixer.music.stop()
-        except Exception: pass
-        self.root.after(0, self.hide)
-
-    def play_and_wait(self, text):
-        global current_play_id
-        with play_id_lock:
-            current_play_id += 1
-            my_id = current_play_id
-
-        start_time = time.time()
-        try: pygame.mixer.music.stop()
-        except Exception: pass
-
-        tmp = None
-        try:
-            tmp = os.path.join(tempfile.gettempdir(), f"shout_{uuid.uuid4().hex}.mp3")
-            async def _tts():
-                communicate = edge_tts.Communicate(text, VOICE)
-                await communicate.save(tmp)
-            asyncio.run(_tts())
-
-            with play_id_lock:
-                if my_id != current_play_id:
-                    if tmp and os.path.exists(tmp):
-                        try: os.remove(tmp)
-                        except Exception: pass
-                    return
-
-            try: pygame.mixer.music.stop()
-            except Exception: pass
-
-            pygame.mixer.music.load(tmp)
-            pygame.mixer.music.play()
-            while pygame.mixer.music.get_busy():
-                with play_id_lock:
-                    if my_id != current_play_id:
-                        pygame.mixer.music.stop()
-                        break
-                pygame.time.Clock().tick(10)
-
-            with play_id_lock:
-                if my_id != current_play_id: return
-
-            elapsed = time.time() - start_time
-            remain = MIN_DISPLAY_SECONDS - elapsed
-            while remain > 0:
-                time.sleep(0.2)
-                remain -= 0.2
-                with play_id_lock:
-                    if my_id != current_play_id: return
-
-            with play_id_lock:
-                if my_id == current_play_id: self.root.after(0, self.hide)
-
-        except Exception as e:
-            elapsed = time.time() - start_time
-            remain = MIN_DISPLAY_SECONDS - elapsed
-            while remain > 0:
-                time.sleep(0.2)
-                remain -= 0.2
-                with play_id_lock:
-                    if my_id != current_play_id: return
-            with play_id_lock:
-                if my_id == current_play_id: self.root.after(0, self.hide)
-        finally:
-            if tmp and os.path.exists(tmp):
-                try: os.remove(tmp)
-                except Exception: pass
-
-    def hide(self):
-        if self.ack_btn:
-            try: self.ack_btn.destroy()
-            except Exception: pass
-            self.ack_btn = None
-        self.root.attributes("-fullscreen", False)
-        self.root.withdraw()
-
-if __name__ == "__main__":
-    ScreenApp()
+        self.root.focus_
