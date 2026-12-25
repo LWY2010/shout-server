@@ -18,13 +18,18 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install pyinstaller websockets apinator-server requests pystray pillow pygame-ce edge-tts
+          pip install pyinstaller websockets requests pystray pillow pygame-ce edge-tts
 
       - name: Build teacher.exe
         run: pyinstaller -F -w teacher.py
 
       - name: Build screen.exe
         run: pyinstaller -F -w --collect-all edge_tts --collect-all pygame --collect-all pystray screen.py
+
+      - name: Copy bridge files to dist
+        run: |
+          copy goeasy_bridge.js dist\
+          copy package.json dist\
 
       - name: Upload EXE files
         uses: actions/upload-artifact@v4
@@ -33,3 +38,5 @@ jobs:
           path: |
             dist/teacher.exe
             dist/screen.exe
+            dist/goeasy_bridge.js
+            dist/package.json
