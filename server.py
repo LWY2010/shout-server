@@ -27,7 +27,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
 # ================= 配置区 =================
-SERVER = "wss://xvxdrz3k3j.sealosbja.site/__websocket__"
+SERVER = "wss://shout-server.mzjllwy2010.workers.dev/ws"
 GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "1.0.0" 
 # =========================================

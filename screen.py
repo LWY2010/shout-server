@@ -25,8 +25,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
 # ================= 配置区 =================
-APP_KEY = "app_0f98d696964886b64f1b12114923b79201fcdf31"
-CLUSTER = "us"
+SERVER = "wss://shout-server.mzjllwy2010.workers.dev/ws"
 
 GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "1.0.0" 
@@ -402,25 +401,17 @@ class ScreenApp:
                     await asyncio.sleep(1)
                     continue
                 
-                channel_name = f"room-{self.room_id}"
-                uri = f"wss://ws-{CLUSTER}.apinator.io/app/{APP_KEY}"
-                
-                async with websockets.connect(uri) as ws:
+                async with websockets.connect(SERVER) as ws:
                     self.ws = ws
-                    subscribe_msg = {
-                        "event": "pusher:subscribe",
-                        "data": {"channel": channel_name}
-                    }
-                    await ws.send(json.dumps(subscribe_msg))
-                    
-                    self.root.after(0, self.set_state_online)
-                    
+                    await ws.send(json.dumps({"action": "room_hello", "room_id": self.room_id}, ensure_ascii=False))
+
                     async for raw in ws:
                         msg = json.loads(raw)
-                        if msg.get("event") == "shout":
-                            payload = json.loads(msg.get("data", "{}"))
-                            text = payload.get("text", "")
-                            sender = payload.get("sender", "")
+                        if msg.get("type") == "room_ok":
+                            self.root.after(0, self.set_state_online)
+                        elif msg.get("type") == "shout":
+                            text = msg.get("text", "")
+                            sender = msg.get("sender", "")
                             self.root.after(0, lambda t=text, s=sender: self.show(t, s))
             except Exception:
                 if self.state_label and self.state_label.winfo_exists():

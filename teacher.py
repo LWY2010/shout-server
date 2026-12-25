@@ -12,16 +12,13 @@ import time
 import ssl
 import urllib3
 import json
-from apinator import Apinator
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
 # ================= 配置区 =================
-APP_ID = "4f6d7654-5851-4b86-a0ea-4238a261d49b"
-APP_KEY = "app_0f98d696964886b64f1b12114923b79201fcdf31"
-APP_SECRET = "433c839e1257efd0668ba4dcbdc537958c1bd467b291f46c7df096cff5573586"
-CLUSTER = "us" 
+SERVER = "https://shout-server.mzjllwy2010.workers.dev"
+SEND_KEY = "435e8ed086c8f96b7a16c04a543f0eab"
 
 GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "1.0.0" 
@@ -162,13 +159,6 @@ class TeacherApp:
             notify_existing_instance()
             sys.exit(0)
             
-        self.apinator = Apinator(
-            app_id=APP_ID,
-            key=APP_KEY,
-            secret=APP_SECRET,
-            cluster=CLUSTER
-        )
-
         threading.Thread(target=check_update, args=("teacher.exe",), daemon=True).start()
 
         self.root = tk.Tk()
@@ -317,16 +307,14 @@ class TeacherApp:
 
         try:
             payload = {
+                "key": SEND_KEY,
+                "rooms": targets,
                 "text": text,
                 "sender": self.username if self.show_sender_var.get() else ""
             }
-            for room_id in targets:
-                channel_name = f"room-{room_id}"
-                self.apinator.trigger(
-                    "shout",
-                    json.dumps(payload, ensure_ascii=False),
-                    channel=channel_name
-                )
+            resp = requests.post(SERVER + "/shout", json=payload, timeout=10, verify=False)
+            if resp.status_code != 200:
+                raise Exception(f"服务器返回 {resp.status_code}")
             self.status.config(text=f"已发送给 {len(targets)} 个班级", fg="blue")
             self.msg.delete("1.0", "end")
         except Exception as e:
