@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "goeasy-lite": "^1.0.0",
+    "goeasy-lite": "^2.14.8",
     "ws": "^8.18.0"
   }
 }
