@@ -12,23 +12,36 @@ import time
 import ssl
 import urllib3
 import json
+import re
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
-# ================= GoEasy 配置 =================
 GOEASY_APPKEY = "BC-1632b3a68c9f44a894e187a7adbe2e96"
 GOEASY_PUBLISH_URL = "https://rest-hz.goeasy.io/v2/pubsub/publish"
-# ===============================================
 
 GITHUB_REPO = "LWY2010/shout-server"
-CURRENT_VERSION = "1.0.0"
+CURRENT_VERSION = "2.0.0"
 
 GRADES = ["高一", "高二", "高三"]
 CLASS_NUMS = list(range(1, 17))
 
 SINGLE_INSTANCE_PORT = 18889
 DATA_DIR = r"C:\ClassroomShout"
+
+
+def normalize_custom_key(key):
+    return re.sub(r"[^a-z0-9]", "", (key or "").lower())[:16]
+
+
+def channel_from_room(room_id, custom_key=None):
+    for prefix, code in (("高一", "g1"), ("高二", "g2"), ("高三", "g3")):
+        if room_id and room_id.startswith(prefix):
+            num = room_id[len(prefix):].replace("班", "")
+            if num.isdigit():
+                return f"{code}_{num}"
+    key = normalize_custom_key(custom_key)
+    return f"custom_{key}"
 
 
 def check_update(exe_name="teacher.exe"):
@@ -59,14 +72,14 @@ def check_update(exe_name="teacher.exe"):
                 break
         if not download_url:
             return
-        ans = messagebox.askyesno("发现新版本", f"检测到新版本 {latest_version}，是否立即下载更新？\n（下载期间您可以继续使用）")
+        ans = messagebox.askyesno("发现新版本", f"检测到新版本 {latest_version}，是否立即下载更新？")
         if not ans:
             return
         fast_url = download_url.replace("github.com", "ghfast.top/https://github.com")
         temp_exe = os.path.join(tempfile.gettempdir(), f"new_{exe_name}")
         urllib.request.urlretrieve(fast_url, temp_exe)
         write_log("下载完成")
-        ans2 = messagebox.askyesno("下载完成", "新版本已下载完毕。\n点击“是”将立即重启并应用更新。\n（请注意保存当前操作）")
+        ans2 = messagebox.askyesno("下载完成", "新版本已下载完毕。\n点击“是”将立即重启并应用更新。")
         if not ans2:
             return
         current_exe_path = sys.executable
@@ -127,6 +140,16 @@ def get_save_path():
     return os.path.join(DATA_DIR, "teacher_user.txt")
 
 
+def get_custom_path():
+    ensure_data_dir()
+    return os.path.join(DATA_DIR, "teacher_custom.json")
+
+
+def get_quick_path():
+    ensure_data_dir()
+    return os.path.join(DATA_DIR, "teacher_quick.json")
+
+
 def load_saved_user():
     path = get_save_path()
     if os.path.exists(path):
@@ -157,13 +180,42 @@ def clear_saved_user():
         pass
 
 
-def encode_room(room_id):
-    mapping = {"高一": "g1", "高二": "g2", "高三": "g3"}
-    for prefix, code in mapping.items():
-        if room_id.startswith(prefix):
-            num = room_id[len(prefix):].replace("班", "")
-            return f"{code}_{num}"
-    return room_id
+def load_custom_groups():
+    path = get_custom_path()
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
+
+
+def save_custom_groups(groups):
+    try:
+        with open(get_custom_path(), "w", encoding="utf-8") as f:
+            json.dump(groups, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def load_quick_phrases():
+    path = get_quick_path()
+    if os.path.exists(path):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return ["请各班班长到办公室", "眼保健操时间", "请保持安静"]
+
+
+def save_quick_phrases(phrases):
+    try:
+        with open(get_quick_path(), "w", encoding="utf-8") as f:
+            json.dump(phrases, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
 
 
 class TeacherApp:
@@ -177,12 +229,14 @@ class TeacherApp:
 
         self.root = tk.Tk()
         self.root.title(f"办公室喊话 v{CURRENT_VERSION}")
-        self.root.geometry("820x780")
+        self.root.geometry("860x960")
 
         self.username = None
         self.room_vars = {}
         self.grade_vars = {}
         self.show_sender_var = tk.BooleanVar(value=False)
+        self.custom_rows = []
+        self.quick_phrases = load_quick_phrases()
 
         threading.Thread(target=self.listen_single_signal, daemon=True).start()
         self.build_login()
@@ -224,6 +278,7 @@ class TeacherApp:
         self.username = None
         self.room_vars.clear()
         self.grade_vars.clear()
+        self.custom_rows = []
 
         tk.Label(self.root, text="办公室喊话", font=("微软雅黑", 20, "bold")).pack(pady=25)
 
@@ -247,6 +302,7 @@ class TeacherApp:
         self.clear()
         self.room_vars.clear()
         self.grade_vars.clear()
+        self.custom_rows = []
 
         top = tk.Frame(self.root)
         top.pack(fill="x", padx=15, pady=6)
@@ -283,6 +339,45 @@ class TeacherApp:
                 cell.grid(row=i // 8, column=i % 8, padx=2, pady=1, sticky="w")
                 tk.Checkbutton(cell, text=f"{n}班", variable=var, font=("微软雅黑", 10)).pack(side="left")
 
+        custom_frame = tk.LabelFrame(self.root, text="自定义大屏（密钥 + 地点备注）", font=("微软雅黑", 11), bd=1, relief="groove")
+        custom_frame.pack(fill="x", padx=15, pady=4)
+
+        self.custom_list_frame = tk.Frame(custom_frame)
+        self.custom_list_frame.pack(fill="x", padx=6, pady=4)
+
+        add_row = tk.Frame(custom_frame)
+        add_row.pack(fill="x", padx=6, pady=(0, 6))
+
+        tk.Label(add_row, text="密钥:", font=("微软雅黑", 10)).pack(side="left")
+        self.new_key_entry = tk.Entry(add_row, font=("微软雅黑", 11), width=8)
+        self.new_key_entry.pack(side="left", padx=(2, 8))
+
+        tk.Label(add_row, text="备注地点:", font=("微软雅黑", 10)).pack(side="left")
+        self.new_label_entry = tk.Entry(add_row, font=("微软雅黑", 11), width=14)
+        self.new_label_entry.pack(side="left", padx=(2, 8))
+
+        tk.Button(add_row, text="添加", font=("微软雅黑", 10), bg="#2196F3", fg="white",
+                  command=self.add_custom_group).pack(side="left", padx=4)
+
+        for g in load_custom_groups():
+            self._append_custom_row(g["key"], g.get("label", g["key"]), save=False)
+
+        quick_frame = tk.LabelFrame(self.root, text="快捷常用语", font=("微软雅黑", 11), bd=1, relief="groove")
+        quick_frame.pack(fill="x", padx=15, pady=4)
+
+        self.quick_row_frame = tk.Frame(quick_frame)
+        self.quick_row_frame.pack(fill="x", padx=6, pady=4)
+        for p in self.quick_phrases:
+            tk.Button(self.quick_row_frame, text=p, font=("微软雅黑", 9),
+                      command=lambda pp=p: self.use_quick(pp)).pack(side="left", padx=2)
+
+        quick_add_row = tk.Frame(quick_frame)
+        quick_add_row.pack(fill="x", padx=6, pady=(0, 6))
+        self.new_quick_entry = tk.Entry(quick_add_row, font=("微软雅黑", 11), width=26)
+        self.new_quick_entry.pack(side="left", padx=(0, 6))
+        tk.Button(quick_add_row, text="添加常用语", font=("微软雅黑", 10),
+                  command=self.add_quick).pack(side="left")
+
         tk.Label(self.root, text="喊话内容：", font=("微软雅黑", 12)).pack(anchor="w", padx=15, pady=(8, 0))
         self.msg = tk.Text(self.root, height=5, font=("微软雅黑", 12))
         self.msg.pack(fill="x", padx=15)
@@ -296,6 +391,63 @@ class TeacherApp:
         self.status = tk.Label(self.root, text="就绪", fg="green", font=("微软雅黑", 10))
         self.status.pack(pady=4)
 
+    def use_quick(self, phrase):
+        self.msg.delete("1.0", "end")
+        self.msg.insert("1.0", phrase)
+
+    def add_quick(self):
+        p = self.new_quick_entry.get().strip()
+        if not p:
+            return
+        if p in self.quick_phrases:
+            messagebox.showinfo("提示", "该常用语已存在")
+            return
+        self.quick_phrases.append(p)
+        save_quick_phrases(self.quick_phrases)
+        tk.Button(self.quick_row_frame, text=p, font=("微软雅黑", 9),
+                  command=lambda pp=p: self.use_quick(pp)).pack(side="left", padx=2)
+        self.new_quick_entry.delete(0, "end")
+
+    def _append_custom_row(self, key, label, save=True):
+        key = normalize_custom_key(key)
+        if not key:
+            return
+        for k, _, _, _ in self.custom_rows:
+            if k == key:
+                messagebox.showinfo("提示", f"密钥 {key} 已存在")
+                return
+        var = tk.BooleanVar(value=True)
+        row = tk.Frame(self.custom_list_frame)
+        row.pack(fill="x", pady=1)
+        cb = tk.Checkbutton(row, text=f"{label} ({key})", variable=var, font=("微软雅黑", 10))
+        cb.pack(side="left")
+        tk.Button(row, text="删除", font=("微软雅黑", 9),
+                  command=lambda kk=key, rr=row: self.remove_custom_group(kk, rr)).pack(side="left", padx=4)
+        self.custom_rows.append((key, label, var, row))
+        if save:
+            self._persist_custom()
+
+    def _persist_custom(self):
+        groups = [{"key": k, "label": lab} for k, lab, _, _ in self.custom_rows]
+        save_custom_groups(groups)
+
+    def add_custom_group(self):
+        key = normalize_custom_key(self.new_key_entry.get())
+        label = self.new_label_entry.get().strip()
+        if not key:
+            messagebox.showwarning("提示", "请输入密钥（小写字母和数字）")
+            return
+        if not label:
+            label = key
+        self._append_custom_row(key, label)
+        self.new_key_entry.delete(0, "end")
+        self.new_label_entry.delete(0, "end")
+
+    def remove_custom_group(self, key, row):
+        row.destroy()
+        self.custom_rows = [r for r in self.custom_rows if r[0] != key]
+        self._persist_custom()
+
     def toggle_grade(self, grade):
         val = self.grade_vars[grade].get()
         for rid, var in self.room_vars.items():
@@ -307,6 +459,8 @@ class TeacherApp:
             v.set(False)
         for v in self.grade_vars.values():
             v.set(False)
+        for _, _, var, _ in self.custom_rows:
+            var.set(False)
 
     def do_login(self):
         name = self.e_user.get().strip()
@@ -329,9 +483,17 @@ class TeacherApp:
         if not text:
             messagebox.showwarning("提示", "请输入喊话内容")
             return
-        targets = [rid for rid, var in self.room_vars.items() if var.get()]
-        if not targets:
-            messagebox.showwarning("提示", "请先勾选至少一个班级")
+
+        channels = []
+        for rid, var in self.room_vars.items():
+            if var.get():
+                channels.append(channel_from_room(rid))
+        for key, label, var, _ in self.custom_rows:
+            if var.get():
+                channels.append(channel_from_room("", key))
+
+        if not channels:
+            messagebox.showwarning("提示", "请先勾选至少一个班级或自定义大屏")
             return
 
         try:
@@ -340,8 +502,7 @@ class TeacherApp:
                 "sender": self.username if self.show_sender_var.get() else ""
             }, ensure_ascii=False)
 
-            for room_id in targets:
-                channel_name = encode_room(room_id)
+            for channel_name in channels:
                 resp = requests.post(
                     GOEASY_PUBLISH_URL,
                     json={
@@ -357,7 +518,7 @@ class TeacherApp:
                 if data.get("code") != 200:
                     raise Exception(f"GoEasy 返回错误: {data}")
 
-            self.status.config(text=f"已发送给 {len(targets)} 个班级", fg="blue")
+            self.status.config(text=f"已发送给 {len(channels)} 个对象", fg="blue")
             self.msg.delete("1.0", "end")
         except Exception as e:
             messagebox.showerror("发送失败", f"网络请求失败：{e}")
