@@ -16,8 +16,6 @@ import winreg
 import pystray
 from PIL import Image, ImageDraw
 import requests
-import urllib.request
-import subprocess
 import ssl
 import urllib3
 import zipfile
@@ -26,7 +24,6 @@ import re
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
-# ================= 隐藏命令行窗口补丁 =================
 _CREATE_NO_WINDOW = 0x08000000
 _original_popen = subprocess.Popen
 
@@ -36,9 +33,7 @@ def _patched_popen(*args, **kwargs):
     return _original_popen(*args, **kwargs)
 
 subprocess.Popen = _patched_popen
-# ======================================================
 
-# ================= 配置区 =================
 BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = r"C:\ClassroomShout"
 NODE_PORTABLE_DIR = os.path.join(BASE_DIR, "node")
@@ -53,7 +48,6 @@ GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "2.0.0"
 STARTUP_AUTO_CLOSE_DEFAULT = False
 STARTUP_WINDOW_SECONDS = 5
-# =========================================
 
 VOICE = "zh-CN-XiaoxiaoNeural"
 GRADES = ["高一", "高二", "高三"]
@@ -92,65 +86,6 @@ def get_bridge_port():
         except Exception:
             pass
     return BRIDGE_PORT_START
-
-
-def check_update(exe_name="screen.exe"):
-    log_path = os.path.join(DATA_DIR, "update_log.txt")
-
-    def write_log(msg):
-        try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
-        except Exception:
-            pass
-
-    try:
-        time.sleep(5)
-        api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-        resp = requests.get(api_url, timeout=10, verify=False)
-        if resp.status_code != 200:
-            return
-        data = resp.json()
-        latest_version = data.get("tag_name", "").lstrip("v")
-        if not latest_version or latest_version == CURRENT_VERSION:
-            return
-        download_url = None
-        for asset in data.get("assets", []):
-            if asset["name"] == exe_name:
-                download_url = asset["browser_download_url"]
-                break
-        if not download_url:
-            return
-        ans = messagebox.askyesno("发现新版本", f"检测到新版本 {latest_version}，是否立即下载更新？")
-        if not ans:
-            return
-        fast_url = download_url.replace("github.com", "ghfast.top/https://github.com")
-        temp_exe = os.path.join(tempfile.gettempdir(), f"new_{exe_name}")
-        urllib.request.urlretrieve(fast_url, temp_exe)
-        write_log("下载完成")
-        ans2 = messagebox.askyesno("下载完成", "新版本已下载完毕。\n点击“是”将立即重启并应用更新。")
-        if not ans2:
-            return
-        current_exe_path = sys.executable
-        bat_path = os.path.join(tempfile.gettempdir(), "update_screen.bat")
-        bat_content = f"""
-@echo off
-ping 127.0.0.1 -n 3 > nul
-taskkill /f /im "{exe_name}" > nul 2>&1
-ping 127.0.0.1 -n 3 > nul
-del /f /q "{current_exe_path}" > nul 2>&1
-move /y "{temp_exe}" "{current_exe_path}" > nul 2>&1
-set PYINSTALLER_RESET_ENVIRONMENT=1
-start "" "{current_exe_path}"
-del "%~f0"
-"""
-        with open(bat_path, "w", encoding="gbk") as f:
-            f.write(bat_content)
-        subprocess.Popen(bat_path, shell=True)
-        os._exit(0)
-    except Exception:
-        pass
 
 
 def try_acquire_single_instance():
@@ -334,10 +269,10 @@ def run_tray(app):
 
     menu = pystray.Menu(
         pystray.MenuItem("显示主窗口", on_show),
-        pystray.MenuItem("切换班级/密钥", on_switch),
+        pystray.MenuItem("切换地点/密钥", on_switch),
         pystray.MenuItem("退出程序", on_quit)
     )
-    icon = pystray.Icon("ClassroomScreen", make_tray_image(), "教室大屏", menu)
+    icon = pystray.Icon("ClassroomScreen", make_tray_image(), "信息大屏", menu)
     app.tray_icon = icon
     icon.run()
 
@@ -456,10 +391,8 @@ class ScreenApp:
             notify_existing_instance()
             sys.exit(0)
 
-        threading.Thread(target=check_update, args=("screen.exe",), daemon=True).start()
-
         self.root = tk.Tk()
-        self.root.title(f"班级大屏 v{CURRENT_VERSION}")
+        self.root.title(f"信息大屏 v{CURRENT_VERSION}")
         self.root.configure(bg="black")
 
         self.room_id, self.custom_key = load_room()
@@ -544,7 +477,7 @@ class ScreenApp:
         self.root.attributes("-topmost", True)
         self.root.after(500, lambda: self.root.attributes("-topmost", False))
 
-        tk.Label(self.root, text="请选择本教室的班级", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=15)
+        tk.Label(self.root, text="请选择本终端的地点/频道", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=15)
 
         row = tk.Frame(self.root, bg="black")
         row.pack(pady=6)
@@ -555,7 +488,7 @@ class ScreenApp:
         self.num_var = tk.StringVar(value="1班")
         ttk.Combobox(row, textvariable=self.num_var, values=[f"{n}班" for n in CLASS_NUMS], state="readonly", font=("微软雅黑", 12), width=6).pack(side="left", padx=6)
 
-        tk.Label(self.root, text="或自定义地点名称（如：文体卫、航模社团）", font=("微软雅黑", 11), fg="gray", bg="black").pack(pady=(12, 0))
+        tk.Label(self.root, text="或自定义地点名称（如：文体卫、航模社团、会议室）", font=("微软雅黑", 11), fg="gray", bg="black").pack(pady=(12, 0))
         self.custom_name_var = tk.StringVar()
         tk.Entry(self.root, textvariable=self.custom_name_var, font=("微软雅黑", 12), width=22).pack(pady=4)
 
@@ -570,7 +503,7 @@ class ScreenApp:
         custom_key = normalize_custom_key(self.custom_key_var.get())
         if custom_name:
             if not custom_key:
-                messagebox.showwarning("提示", "自定义大屏必须填写密钥")
+                messagebox.showwarning("提示", "自定义地点必须填写密钥")
                 return
             rid = custom_name
             ck = custom_key
@@ -600,11 +533,11 @@ class ScreenApp:
         self.root.focus_force()
         self.root.after(1000, lambda: self.root.attributes("-topmost", False))
 
-        tk.Label(self.root, text="✅ 教室大屏已启动", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=(15, 4))
-        tk.Label(self.root, text=f"班级：{self.room_id}", font=("微软雅黑", 13, "bold"), fg="#FFD700", bg="black").pack(pady=4)
+        tk.Label(self.root, text="✅ 信息大屏已启动", font=("微软雅黑", 16, "bold"), fg="white", bg="black").pack(pady=(15, 4))
+        tk.Label(self.root, text=f"地点/频道：{self.room_id}", font=("微软雅黑", 13, "bold"), fg="#FFD700", bg="black").pack(pady=4)
         if self.custom_key:
             tk.Label(self.root, text=f"自定义密钥：{self.custom_key}", font=("微软雅黑", 12, "bold"), fg="#00FFCC", bg="black").pack(pady=2)
-            tk.Label(self.root, text="请把密钥告诉教师端管理员", font=("微软雅黑", 9), fg="gray", bg="black").pack()
+            tk.Label(self.root, text="请把密钥告诉发送端管理员", font=("微软雅黑", 9), fg="gray", bg="black").pack()
 
         self.state_label = tk.Label(self.root, text="正在连接云端...", font=("微软雅黑", 11), fg="orange", bg="black")
         self.state_label.pack(pady=8)
@@ -626,7 +559,7 @@ class ScreenApp:
         btn_row.pack(pady=6)
         tk.Button(btn_row, text="关闭提示，进入后台", font=("微软雅黑", 11), bg="#4CAF50", fg="white",
                   command=self.close_startup).pack(side="left", padx=5)
-        tk.Button(btn_row, text="重新选择班级", font=("微软雅黑", 11), bg="#FF9800", fg="white",
+        tk.Button(btn_row, text="重新选择地点/密钥", font=("微软雅黑", 11), bg="#FF9800", fg="white",
                   command=self.reset_room).pack(side="left", padx=5)
 
         tk.Label(self.root, text="关闭窗口不会退出，程序会隐藏到右下角托盘继续运行",
@@ -661,7 +594,7 @@ class ScreenApp:
 
         try:
             if self.tray_icon:
-                self.tray_icon.notify("教室大屏已在后台运行。右键托盘图标可退出或切换班级。", "教室大屏")
+                self.tray_icon.notify("信息大屏已在后台运行。右键托盘图标可退出或切换地点。", "信息大屏")
         except Exception:
             pass
 
@@ -672,7 +605,7 @@ class ScreenApp:
         if pwd != load_password():
             messagebox.showerror("错误", "密码错误")
             return
-        if not messagebox.askyesno("确认", "确定要清除当前班级配置，重新选择吗？"):
+        if not messagebox.askyesno("确认", "确定要清除当前地点/频道配置，重新选择吗？"):
             return
         clear_room()
         self.room_id = None
