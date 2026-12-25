@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
-    "goeasy-sdk": "^1.0.0",
+    "goeasy": "^2.14.9",
     "ws": "^8.18.0"
   }
 }
