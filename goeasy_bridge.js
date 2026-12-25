@@ -1,8 +1,8 @@
 // goeasy_bridge.js
-// 本地桥接：Node.js 用 GoEasy SDK 订阅频道，通过本地 WebSocket 转发给 Python 大屏端
+// 本地桥接：Node.js 用 GoEasy Lite SDK 订阅频道，通过本地 WebSocket 转发给 Python 大屏端
 // 启动方式：node goeasy_bridge.js <channel>   例如：node goeasy_bridge.js g1_1
 
-const GoEasy = require('goeasy');
+const GoEasy = require('goeasy-lite');
 const WebSocket = require('ws');
 
 const GOEASY_APPKEY = 'BC-1632b3a68c9f44a894e187a7adbe2e96';
