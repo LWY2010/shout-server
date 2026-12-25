@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -51,8 +54,23 @@ jobs:
           tar -xf node.zip -C node --strip-components=1
           del node.zip
 
-      - name: Upload package
+      - name: Zip release
+        shell: cmd
+        run: |
+          tar -a -c -f ClassroomShout-Release.zip -C dist_package .
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ClassroomShout-Release
-          path: dist_package/
+          path: ClassroomShout-Release.zip
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: v${{ env.APP_VERSION }} 信息大屏正式版
+          body_path: release_notes.md
+          files: ClassroomShout-Release.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
