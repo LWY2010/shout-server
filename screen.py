@@ -26,6 +26,7 @@ import re
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 ssl._create_default_https_context = ssl._create_unverified_context
 
+# ================= 隐藏命令行窗口补丁 =================
 _CREATE_NO_WINDOW = 0x08000000
 _original_popen = subprocess.Popen
 
@@ -35,7 +36,9 @@ def _patched_popen(*args, **kwargs):
     return _original_popen(*args, **kwargs)
 
 subprocess.Popen = _patched_popen
+# ======================================================
 
+# ================= 配置区 =================
 BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = r"C:\ClassroomShout"
 NODE_PORTABLE_DIR = os.path.join(BASE_DIR, "node")
@@ -44,12 +47,13 @@ NODE_VERSION = "v20.18.0"
 NODE_ZIP_URL = f"https://npmmirror.com/mirrors/node/{NODE_VERSION}/node-{NODE_VERSION}-win-x64.zip"
 BRIDGE_JS = os.path.join(BASE_DIR, "goeasy_bridge.js")
 BRIDGE_JS_URL = "https://raw.githubusercontent.com/LWY2010/shout-server/main/goeasy_bridge.js"
-BRIDGE_PORT = 19000
-BRIDGE_WS_URL = f"ws://127.0.0.1:{BRIDGE_PORT}"
+BRIDGE_PORT_FILE = os.path.join(DATA_DIR, "bridge_port.txt")
+BRIDGE_PORT_START = 19000
 GITHUB_REPO = "LWY2010/shout-server"
 CURRENT_VERSION = "2.0.0"
 STARTUP_AUTO_CLOSE_DEFAULT = False
 STARTUP_WINDOW_SECONDS = 5
+# =========================================
 
 VOICE = "zh-CN-XiaoxiaoNeural"
 GRADES = ["高一", "高二", "高三"]
@@ -76,6 +80,18 @@ def channel_from_room(room_id, custom_key=None):
                 return f"{code}_{num}"
     key = normalize_custom_key(custom_key)
     return f"custom_{key}"
+
+
+def get_bridge_port():
+    if os.path.exists(BRIDGE_PORT_FILE):
+        try:
+            with open(BRIDGE_PORT_FILE, "r", encoding="utf-8") as f:
+                p = int(f.read().strip())
+                if 1024 <= p <= 65535:
+                    return p
+        except Exception:
+            pass
+    return BRIDGE_PORT_START
 
 
 def check_update(exe_name="screen.exe"):
@@ -393,7 +409,8 @@ def ensure_bridge_deps():
 def try_send_switch(channel):
     try:
         import websocket
-        ws = websocket.create_connection(BRIDGE_WS_URL, timeout=2)
+        port = get_bridge_port()
+        ws = websocket.create_connection(f"ws://127.0.0.1:{port}", timeout=2)
         ws.send(json.dumps({"cmd": "switch", "channel": channel}))
         ws.close()
         return True
@@ -402,10 +419,11 @@ def try_send_switch(channel):
 
 
 def ensure_bridge(channel):
+    port = get_bridge_port()
     try:
         s = socket.socket()
         s.settimeout(1)
-        s.connect(("127.0.0.1", BRIDGE_PORT))
+        s.connect(("127.0.0.1", port))
         s.close()
         try_send_switch(channel)
         return True
@@ -420,7 +438,7 @@ def ensure_bridge(channel):
 
     try:
         subprocess.Popen(
-            [NODE_EXE, BRIDGE_JS, channel],
+            [NODE_EXE, BRIDGE_JS, channel, str(BRIDGE_PORT_START), BRIDGE_PORT_FILE],
             cwd=os.path.dirname(BRIDGE_JS),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL
@@ -679,7 +697,9 @@ class ScreenApp:
                     continue
                 channel = self.current_channel()
                 ensure_bridge(channel)
-                async with websockets.connect(BRIDGE_WS_URL) as ws:
+                port = get_bridge_port()
+                ws_url = f"ws://127.0.0.1:{port}"
+                async with websockets.connect(ws_url) as ws:
                     self.ws = ws
                     self.root.after(0, self.set_state_online)
                     async for raw in ws:
