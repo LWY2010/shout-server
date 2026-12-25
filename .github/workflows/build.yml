@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_VERSION: 3.0.0
+
 jobs:
   build:
     runs-on: windows-latest
