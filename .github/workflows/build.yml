@@ -32,6 +32,7 @@ jobs:
         run: pyinstaller -F -w --collect-all edge_tts --collect-all pygame --collect-all pystray screen.py
 
       - name: Prepare release folder
+        shell: cmd
         run: |
           mkdir dist_package
           copy dist\teacher.exe dist_package\
@@ -42,6 +43,7 @@ jobs:
           npm install --omit=dev
 
       - name: Download portable Node
+        shell: cmd
         run: |
           cd dist_package
           curl -L -o node.zip https://npmmirror.com/mirrors/node/v20.18.0/node-v20.18.0-win-x64.zip
