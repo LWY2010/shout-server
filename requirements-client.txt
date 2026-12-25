@@ -1,5 +1,4 @@
 websockets
-apinator-server
 requests
 openpyxl
 pystray
