@@ -1,7 +1,3 @@
-// goeasy_bridge.js
-// 本地桥接：Node.js 用 GoEasy Lite SDK 订阅频道，通过本地 WebSocket 转发给 Python 大屏端
-// 启动方式：node goeasy_bridge.js <channel>   例如：node goeasy_bridge.js g1_1
-
 const GoEasy = require('goeasy-lite');
 const WebSocket = require('ws');
 
@@ -9,13 +5,13 @@ const GOEASY_APPKEY = 'BC-1632b3a68c9f44a894e187a7adbe2e96';
 const GOEASY_HOST = 'hangzhou.goeasy.io';
 const LOCAL_PORT = 19000;
 
-const channel = process.argv[2];
+let channel = process.argv[2];
 if (!channel) {
-  console.error('缺少 channel 参数，用法：node goeasy_bridge.js g1_1');
+  console.error('缺少 channel 参数');
   process.exit(1);
 }
 
-console.log(`[bridge] 订阅频道: ${channel}, 本地 WebSocket 端口: ${LOCAL_PORT}`);
+console.log(`[bridge] 订阅频道: ${channel}, 端口: ${LOCAL_PORT}`);
 
 const goeasy = GoEasy.getInstance({
   host: GOEASY_HOST,
@@ -24,10 +20,39 @@ const goeasy = GoEasy.getInstance({
 });
 
 const wss = new WebSocket.Server({ port: LOCAL_PORT, host: '127.0.0.1' });
+let subscribed = false;
+
+function forwardMessage(message) {
+  console.log('[bridge] 收到消息:', message.content);
+  wss.clients.forEach((client) => {
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(message.content);
+    }
+  });
+}
 
 wss.on('connection', (ws) => {
-  console.log('[bridge] Python 大屏端已连接');
-  ws.on('close', () => console.log('[bridge] Python 大屏端断开'));
+  console.log('[bridge] 大屏端已连接');
+  ws.on('message', (data) => {
+    try {
+      const msg = JSON.parse(data.toString());
+      if (msg.cmd === 'switch' && msg.channel && msg.channel !== channel) {
+        const old = channel;
+        channel = msg.channel;
+        console.log(`[bridge] 切换频道: ${old} -> ${channel}`);
+        if (subscribed) {
+          goeasy.pubsub.unsubscribe({ channel: old });
+          goeasy.pubsub.subscribe({
+            channel: channel,
+            onMessage: forwardMessage,
+            onSuccess: () => console.log('[bridge] 订阅成功:', channel),
+            onFailed: (err) => console.error('[bridge] 订阅失败:', err)
+          });
+        }
+      }
+    } catch (e) {}
+  });
+  ws.on('close', () => console.log('[bridge] 大屏端断开'));
 });
 
 goeasy.connect({
@@ -35,15 +60,11 @@ goeasy.connect({
     console.log('[bridge] GoEasy 连接成功');
     goeasy.pubsub.subscribe({
       channel: channel,
-      onMessage: (message) => {
-        console.log('[bridge] 收到消息:', message.content);
-        wss.clients.forEach((client) => {
-          if (client.readyState === WebSocket.OPEN) {
-            client.send(message.content);
-          }
-        });
+      onMessage: forwardMessage,
+      onSuccess: () => {
+        subscribed = true;
+        console.log('[bridge] 订阅成功:', channel);
       },
-      onSuccess: () => console.log('[bridge] 订阅成功:', channel),
       onFailed: (err) => console.error('[bridge] 订阅失败:', err)
     });
   },
