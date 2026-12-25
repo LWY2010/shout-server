@@ -5,10 +5,6 @@ from tkinter import messagebox
 import os
 import sys
 import requests
-import urllib.request
-import subprocess
-import tempfile
-import time
 import ssl
 import urllib3
 import json
@@ -42,65 +38,6 @@ def channel_from_room(room_id, custom_key=None):
                 return f"{code}_{num}"
     key = normalize_custom_key(custom_key)
     return f"custom_{key}"
-
-
-def check_update(exe_name="teacher.exe"):
-    log_path = os.path.join(DATA_DIR, "update_log.txt")
-
-    def write_log(msg):
-        try:
-            os.makedirs(DATA_DIR, exist_ok=True)
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}\n")
-        except Exception:
-            pass
-
-    try:
-        time.sleep(5)
-        api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-        resp = requests.get(api_url, timeout=10, verify=False)
-        if resp.status_code != 200:
-            return
-        data = resp.json()
-        latest_version = data.get("tag_name", "").lstrip("v")
-        if not latest_version or latest_version == CURRENT_VERSION:
-            return
-        download_url = None
-        for asset in data.get("assets", []):
-            if asset["name"] == exe_name:
-                download_url = asset["browser_download_url"]
-                break
-        if not download_url:
-            return
-        ans = messagebox.askyesno("发现新版本", f"检测到新版本 {latest_version}，是否立即下载更新？")
-        if not ans:
-            return
-        fast_url = download_url.replace("github.com", "ghfast.top/https://github.com")
-        temp_exe = os.path.join(tempfile.gettempdir(), f"new_{exe_name}")
-        urllib.request.urlretrieve(fast_url, temp_exe)
-        write_log("下载完成")
-        ans2 = messagebox.askyesno("下载完成", "新版本已下载完毕。\n点击“是”将立即重启并应用更新。")
-        if not ans2:
-            return
-        current_exe_path = sys.executable
-        bat_path = os.path.join(tempfile.gettempdir(), "update_teacher.bat")
-        bat_content = f"""
-@echo off
-ping 127.0.0.1 -n 3 > nul
-taskkill /f /im "{exe_name}" > nul 2>&1
-ping 127.0.0.1 -n 3 > nul
-del /f /q "{current_exe_path}" > nul 2>&1
-move /y "{temp_exe}" "{current_exe_path}" > nul 2>&1
-set PYINSTALLER_RESET_ENVIRONMENT=1
-start "" "{current_exe_path}"
-del "%~f0"
-"""
-        with open(bat_path, "w", encoding="gbk") as f:
-            f.write(bat_content)
-        subprocess.Popen(bat_path, shell=True)
-        os._exit(0)
-    except Exception as e:
-        write_log(f"发生异常: {str(e)}")
 
 
 def try_acquire_single_instance():
@@ -225,10 +162,8 @@ class TeacherApp:
             notify_existing_instance()
             sys.exit(0)
 
-        threading.Thread(target=check_update, args=("teacher.exe",), daemon=True).start()
-
         self.root = tk.Tk()
-        self.root.title(f"办公室喊话 v{CURRENT_VERSION}")
+        self.root.title(f"信息发送端 v{CURRENT_VERSION}")
         self.root.geometry("860x960")
 
         self.username = None
@@ -280,7 +215,7 @@ class TeacherApp:
         self.grade_vars.clear()
         self.custom_rows = []
 
-        tk.Label(self.root, text="办公室喊话", font=("微软雅黑", 20, "bold")).pack(pady=25)
+        tk.Label(self.root, text="信息发送端", font=("微软雅黑", 20, "bold")).pack(pady=25)
 
         if load_saved_user():
             tk.Label(self.root, text=f"上次登录：{load_saved_user()}", font=("微软雅黑", 10), fg="gray").pack()
